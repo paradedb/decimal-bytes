@@ -399,20 +399,15 @@ impl Decimal {
         }
     }
 
-    /// Converts this decimal to a string with a specific scale (number of decimal places).
+    /// Formats this decimal with at least `scale` fractional digits.
     ///
-    /// This ensures the output has exactly `scale` decimal places, adding trailing
-    /// zeros if needed. Useful for PostgreSQL NUMERIC display formatting where
-    /// the scale defines the display format.
+    /// Adds trailing zeros without rounding or truncating existing fractional digits.
+    /// A nonpositive scale returns the normalized string.
     ///
-    /// - Positive scale: adds decimal point with trailing zeros as needed
-    /// - Zero scale: no decimal point added
-    /// - Negative scale: no decimal point (value is already an integer)
-    ///
-    /// Special values (NaN, Infinity, -Infinity) are returned as-is without scale formatting.
+    /// Special values (NaN, Infinity, -Infinity) are returned without padding.
     ///
     /// # Arguments
-    /// * `scale` - Number of decimal places to ensure in the output
+    /// * `scale` - Minimum number of fractional digits in the output
     ///
     /// # Examples
     ///
@@ -427,11 +422,11 @@ impl Decimal {
     /// let d = Decimal::from_str("1.5").unwrap();
     /// assert_eq!(d.to_string_with_scale(3), "1.500");
     ///
-    /// // Zero scale: no decimal point
+    /// // Zero scale keeps normalized output
     /// let d = Decimal::from_str("123").unwrap();
     /// assert_eq!(d.to_string_with_scale(0), "123");
     ///
-    /// // Negative scale: no decimal point
+    /// // Negative scale keeps normalized output
     /// let d = Decimal::from_str("100").unwrap();
     /// assert_eq!(d.to_string_with_scale(-2), "100");
     ///

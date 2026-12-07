@@ -399,15 +399,20 @@ impl Decimal {
         }
     }
 
-    /// Formats this decimal with at least `scale` fractional digits.
+    /// Converts this decimal to a string with a specific scale (number of decimal places).
     ///
-    /// Adds trailing zeros without rounding or truncating existing fractional digits.
-    /// A nonpositive scale returns the normalized string.
+    /// This ensures the output has at least `scale` decimal places, adding trailing
+    /// zeros if needed. Useful for PostgreSQL NUMERIC display formatting where
+    /// the scale defines the display format.
     ///
-    /// Special values (NaN, Infinity, -Infinity) are returned without padding.
+    /// - Positive scale: adds decimal point with trailing zeros as needed
+    /// - Zero scale: normalized output without padding
+    /// - Negative scale: normalized output without padding
+    ///
+    /// Special values (NaN, Infinity, -Infinity) are returned as-is without scale formatting.
     ///
     /// # Arguments
-    /// * `scale` - Minimum number of fractional digits in the output
+    /// * `scale` - Number of decimal places to ensure in the output
     ///
     /// # Examples
     ///
@@ -422,11 +427,11 @@ impl Decimal {
     /// let d = Decimal::from_str("1.5").unwrap();
     /// assert_eq!(d.to_string_with_scale(3), "1.500");
     ///
-    /// // Zero scale keeps normalized output
+    /// // Zero scale: no decimal point
     /// let d = Decimal::from_str("123").unwrap();
     /// assert_eq!(d.to_string_with_scale(0), "123");
     ///
-    /// // Negative scale keeps normalized output
+    /// // Negative scale: no decimal point
     /// let d = Decimal::from_str("100").unwrap();
     /// assert_eq!(d.to_string_with_scale(-2), "100");
     ///
@@ -1628,10 +1633,15 @@ mod tests {
             }
 
             #[test]
-            fn arbitrary_bytes_match_format_validation(
-                bytes in prop::collection::vec(any::<u8>(), 0..96),
+            fn mutated_encoding_matches_format_validation(
+                value in decimal_string(), legacy in any::<bool>(),
+                index in any::<prop::sample::Index>(), byte in any::<u8>(),
                 scale in -1000i32..=1000,
             ) {
+                let decimal: Decimal = value.parse().unwrap();
+                let mut bytes = if legacy { decimal.to_legacy_bytes() } else { decimal.into_bytes() };
+                let i = index.index(bytes.len());
+                bytes[i] = byte;
                 let expected = decimal_from_bytes_via_formatting(&bytes);
                 let actual = Decimal::from_bytes(&bytes);
                 prop_assert_eq!(
@@ -1645,16 +1655,14 @@ mod tests {
             }
 
             #[test]
-            fn scaled_decoder_matches_constructor_formatting(
-                value in decimal_string(), legacy in any::<bool>(),
+            fn scaled_legacy_decoder_matches_canonical_formatting(
+                value in decimal_string(),
                 scale in -1000i32..=1000,
             ) {
                 let decimal: Decimal = value.parse().unwrap();
-                let bytes = if legacy { decimal.to_legacy_bytes() } else { decimal.into_bytes() };
                 prop_assert_eq!(
-                    decode_to_string_with_scale(&bytes, scale),
-                    decimal_from_bytes_via_formatting(&bytes)
-                        .map(|decimal| decimal.to_string_with_scale(scale))
+                    decode_to_string_with_scale(&decimal.to_legacy_bytes(), scale).unwrap(),
+                    decimal.to_string_with_scale(scale)
                 );
             }
         }

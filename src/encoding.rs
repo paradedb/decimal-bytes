@@ -249,8 +249,10 @@ pub fn decode_to_string(bytes: &[u8]) -> Result<String, DecimalError> {
     format_decimal(is_negative, &digits, exponent)
 }
 
-/// Validates and decodes decimal bytes, padding finite values to at least `scale`
-/// fractional digits without constructing a [`crate::Decimal`].
+/// Decodes bytes back to a decimal string with a specific scale.
+///
+/// This ensures the output has at least `scale` decimal places, adding trailing
+/// zeros if needed. This is useful for PostgreSQL NUMERIC display formatting.
 ///
 /// Existing fractional digits are never rounded or truncated. A nonpositive scale
 /// returns the normalized string. NaN and infinities are returned without padding.
@@ -258,8 +260,14 @@ pub fn decode_to_string(bytes: &[u8]) -> Result<String, DecimalError> {
 /// Both current and legacy negative encodings are accepted. Invalid bytes return
 /// [`DecimalError`].
 ///
+/// # Arguments
+/// * `bytes` - The encoded decimal bytes
+/// * `scale` - Number of decimal places to ensure in the output
+///
 /// # Examples
 /// ```
+/// // If bytes represent "1", with scale 18, returns "1.000000000000000000"
+/// // If bytes represent "1.5", with scale 18, returns "1.500000000000000000"
 /// use decimal_bytes::{Decimal, decode_to_string_with_scale};
 ///
 /// let decimal: Decimal = "1.5".parse().unwrap();

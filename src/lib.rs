@@ -136,11 +136,10 @@ pub use decimal64_no_scale::{
 pub use encoding::DecimalError;
 pub use encoding::SpecialValue;
 use encoding::{
-    ENCODING_NAN, ENCODING_NEG_INFINITY, ENCODING_POS_INFINITY, decode_to_string,
-    decode_to_string_with_scale, encode_decimal, encode_decimal_with_constraints,
-    encode_special_value,
+    ENCODING_NAN, ENCODING_NEG_INFINITY, ENCODING_POS_INFINITY, decode_to_string, encode_decimal,
+    encode_decimal_with_constraints, encode_special_value,
 };
-pub use encoding::{decode_parts_into, decode_special_value};
+pub use encoding::{decode_parts_into, decode_special_value, decode_to_string_with_scale};
 
 /// An arbitrary precision decimal number stored as sortable bytes.
 ///
@@ -214,7 +213,7 @@ impl Decimal {
     /// ```
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, DecimalError> {
         // Validate by attempting to decode
-        let _ = decode_to_string(bytes)?;
+        decode_parts_into(bytes, &mut Vec::new())?;
         // A negative mantissa in the terminator-less layout is accepted but
         // rewritten, so that `Ord` and `Eq` stay byte comparisons.
         Ok(Self {
@@ -402,13 +401,13 @@ impl Decimal {
 
     /// Converts this decimal to a string with a specific scale (number of decimal places).
     ///
-    /// This ensures the output has exactly `scale` decimal places, adding trailing
+    /// This ensures the output has at least `scale` decimal places, adding trailing
     /// zeros if needed. Useful for PostgreSQL NUMERIC display formatting where
     /// the scale defines the display format.
     ///
     /// - Positive scale: adds decimal point with trailing zeros as needed
-    /// - Zero scale: no decimal point added
-    /// - Negative scale: no decimal point (value is already an integer)
+    /// - Zero scale: normalized output without padding
+    /// - Negative scale: normalized output without padding
     ///
     /// Special values (NaN, Infinity, -Infinity) are returned as-is without scale formatting.
     ///
@@ -1563,6 +1562,44 @@ mod tests {
                 })
         }
 
+        fn decimal_from_bytes_via_formatting(bytes: &[u8]) -> Result<Decimal, DecimalError> {
+            decode_to_string(bytes)?;
+            Ok(Decimal {
+                bytes: encoding::canonicalize(bytes)?,
+            })
+        }
+
+        #[test]
+        fn constructor_validation_extremes() {
+            for value in [
+                "0",
+                "-0",
+                "NaN",
+                "Infinity",
+                "-Infinity",
+                "1e49147",
+                "-1e49148",
+                "1e131071",
+                "-1e131071",
+                "1e-16384",
+                "-1e-16384",
+            ] {
+                let decimal: Decimal = value.parse().unwrap();
+                for bytes in [decimal.as_bytes().to_vec(), decimal.to_legacy_bytes()] {
+                    let expected = decimal_from_bytes_via_formatting(&bytes).unwrap();
+                    let actual = Decimal::from_bytes(&bytes).unwrap();
+                    assert_eq!(actual.as_bytes(), expected.as_bytes(), "{value}");
+                    for scale in [-18, 0, 2, 1000] {
+                        assert_eq!(
+                            decode_to_string_with_scale(&bytes, scale).unwrap(),
+                            expected.to_string_with_scale(scale),
+                            "{value}, scale={scale}"
+                        );
+                    }
+                }
+            }
+        }
+
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(4000))]
 
@@ -1581,6 +1618,52 @@ mod tests {
                 let legacy = Decimal::from_bytes(&d.to_legacy_bytes()).unwrap();
                 prop_assert_eq!(&legacy, &d);
                 prop_assert_eq!(BigDecimal::from_str(&legacy.to_string()).unwrap(), expected);
+            }
+
+            #[test]
+            fn constructor_validation_matches_formatting(
+                value in decimal_string(), legacy in any::<bool>(),
+            ) {
+                let decimal: Decimal = value.parse().unwrap();
+                let bytes = if legacy { decimal.to_legacy_bytes() } else { decimal.into_bytes() };
+                prop_assert_eq!(
+                    Decimal::from_bytes(&bytes).map(Decimal::into_bytes),
+                    decimal_from_bytes_via_formatting(&bytes).map(Decimal::into_bytes)
+                );
+            }
+
+            #[test]
+            fn mutated_encoding_matches_format_validation(
+                value in decimal_string(), legacy in any::<bool>(),
+                index in any::<prop::sample::Index>(), byte in any::<u8>(),
+                scale in -1000i32..=1000,
+            ) {
+                let decimal: Decimal = value.parse().unwrap();
+                let mut bytes = if legacy { decimal.to_legacy_bytes() } else { decimal.into_bytes() };
+                let i = index.index(bytes.len());
+                bytes[i] = byte;
+                let expected = decimal_from_bytes_via_formatting(&bytes);
+                let actual = Decimal::from_bytes(&bytes);
+                prop_assert_eq!(
+                    actual.as_ref().map(Decimal::as_bytes),
+                    expected.as_ref().map(Decimal::as_bytes)
+                );
+                prop_assert_eq!(
+                    decode_to_string_with_scale(&bytes, scale),
+                    expected.map(|decimal| decimal.to_string_with_scale(scale))
+                );
+            }
+
+            #[test]
+            fn scaled_legacy_decoder_matches_canonical_formatting(
+                value in decimal_string(),
+                scale in -1000i32..=1000,
+            ) {
+                let decimal: Decimal = value.parse().unwrap();
+                prop_assert_eq!(
+                    decode_to_string_with_scale(&decimal.to_legacy_bytes(), scale).unwrap(),
+                    decimal.to_string_with_scale(scale)
+                );
             }
         }
     }

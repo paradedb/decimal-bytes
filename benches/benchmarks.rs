@@ -1,5 +1,5 @@
 use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
-use decimal_bytes::{Decimal, Decimal64, Decimal64NoScale};
+use decimal_bytes::{Decimal, Decimal64, Decimal64NoScale, decode_to_string_with_scale};
 use std::str::FromStr;
 
 /// Sample decimal strings of varying complexity
@@ -168,6 +168,14 @@ fn bench_from_bytes(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::new("from_bytes", name), &bytes, |b, bytes| {
             b.iter(|| Decimal::from_bytes(black_box(bytes)).unwrap())
         });
+
+        group.bench_with_input(
+            BenchmarkId::new("decode_to_string_with_scale", name),
+            &bytes,
+            |b, bytes| {
+                b.iter(|| decode_to_string_with_scale(std::hint::black_box(bytes), 2).unwrap())
+            },
+        );
 
         group.bench_with_input(
             BenchmarkId::new("from_bytes_unchecked", name),
